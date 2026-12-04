@@ -4,7 +4,7 @@
     <string name="action_sync_sources">Cập nhật nguồn</string>
     <string name="action_syncing">Đang đồng bộ…</string>
     <string name="action_search">Tìm đài phát thanh</string>
-    <string name="search_placeholder">Tìm tên đài, VOV, CRI, BBC, VOA, RFI…</string>
+    <string name="search_placeholder">Tìm VOV, VOH, FM 90 Hà Nội, Hưng Yên, CRI, BBC, RFI…</string>
     <string name="action_add_station">Thêm đài mới</string>
     <string name="filter_favorites">Yêu thích</string>
     <string name="filter_all">Tất cả</string>
@@ -27,7 +27,7 @@
     <string name="empty_favorites_title">Chưa có đài yêu thích</string>
     <string name="empty_favorites_subtitle">Nhấn biểu tượng trái tim trên bất kỳ đài nào để lưu vào danh sách nghe nhanh.</string>
     <string name="empty_search_title">Không tìm thấy đài phù hợp</string>
-    <string name="empty_search_subtitle">Thử tìm theo tên đài như VOV1, CRI, BBC, VOA hoặc RFI.</string>
+    <string name="empty_search_subtitle">Thử tìm theo tên đài như VOV1, VOH, FM 90, Hưng Yên, CRI, BBC hoặc RFI.</string>
     <string name="cd_play">Phát đài</string>
     <string name="cd_pause">Tạm dừng phát</string>
     <string name="cd_stop">Dừng phát</string>

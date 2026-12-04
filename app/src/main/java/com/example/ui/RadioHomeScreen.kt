@@ -509,7 +509,7 @@ private fun StudioHeader(
                                 uiState.isSyncing -> "Đang cập nhật link từ website chính thức…"
                                 uiState.lastGlobalSyncAt > 0L ->
                                     "Nguồn chính thức đồng bộ lúc ${formatTimestamp(uiState.lastGlobalSyncAt)}"
-                                else -> "Nhấn để đồng bộ link từ VOV, CRI, BBC, VOA, RFI"
+                                else -> "Nhấn để đồng bộ link từ VOV, VOH, CRI, BBC, RFI"
                             },
                             style = MaterialTheme.typography.labelSmall,
                             color = Color(0xFFE9E6DF),

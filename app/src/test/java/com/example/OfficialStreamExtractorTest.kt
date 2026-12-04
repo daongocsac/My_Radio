@@ -34,58 +34,78 @@ class OfficialStreamExtractorTest {
     }
 
     @Test
-    fun `extractCandidateUrls parses RSS podcast enclosure mp3`() {
-        val sampleRss = """
-            <?xml version="1.0" encoding="UTF-8"?>
-            <rss version="2.0">
-              <channel>
-                <item>
-                  <title>VOA Tiếng Việt</title>
-                  <enclosure url="https://av.voanews.com/clips/VVI/2026/12/03/daily.mp3" type="audio/mpeg" />
-                </item>
-              </channel>
-            </rss>
+    fun `extractCandidateUrls ignores static mp3 podcast files and picks live m3u8 streams`() {
+        val sampleHtml = """
+            <audio src="https://hungyentv.vn/uploads/podcast-ngay-3-12.mp3"></audio>
+            <script>
+              const live = "https://live.hungyentv.vn/hytvlive/tv1live.m3u8";
+            </script>
         """.trimIndent()
 
         val results = OfficialStreamExtractor.extractCandidateUrls(
-            rawContent = sampleRss,
-            baseUrl = "https://www.voatiengviet.com/podcast/?zoneId=1677",
-            matchHints = "mp3",
+            rawContent = sampleHtml,
+            baseUrl = "https://hungyentv.vn/",
+            matchHints = "hytv,hungyen",
         )
 
         assertEquals(
-            listOf("https://av.voanews.com/clips/VVI/2026/12/03/daily.mp3"),
+            listOf("https://live.hungyentv.vn/hytvlive/tv1live.m3u8"),
             results,
         )
     }
 
     @Test
-    fun `extractFromRadioBrowserJson filters only live working stations`() {
+    fun `extractFromRadioBrowserJson filters only live non-mp3 working stations`() {
         val json = """
             [
-              {"name":"Dead Station","url_resolved":"http://dead.example/stream.mp3","lastcheckok":0},
-              {"name":"RFI","url_resolved":"http://rfivietnamien96k.ice.infomaniak.ch/rfivietnamien-96k.mp3","lastcheckok":1}
+              {"name":"Dead Station","url_resolved":"http://dead.example/stream.m3u8","lastcheckok":0},
+              {"name":"Static MP3","url_resolved":"http://static.example/episode.mp3","lastcheckok":1},
+              {"name":"VOV1","url_resolved":"https://audio-lss.vov.vn/live/vov1.m3u8","lastcheckok":1}
             ]
         """.trimIndent()
 
         val urls = OfficialStreamExtractor.extractFromRadioBrowserJson(json)
         assertEquals(
-            listOf("http://rfivietnamien96k.ice.infomaniak.ch/rfivietnamien-96k.mp3"),
+            listOf("https://audio-lss.vov.vn/live/vov1.m3u8"),
             urls,
         )
     }
 
     @Test
-    fun `curated catalog covers VOV CRI BBC VOA RFI across all requested categories`() {
+    fun `curated catalog has only verified official live streams and no deprecated stations`() {
         val stations = CuratedStationsCatalog.initialStations()
+        val ids = stations.map { it.id }.toSet()
         val broadcasters = stations.map { it.broadcaster }.toSet()
         val categories = stations.map { it.category }.toSet()
 
         assertTrue(broadcasters.contains("VOV"))
+        assertTrue(broadcasters.contains("VOH"))
+        assertTrue(broadcasters.contains("HN90"))
+        assertTrue(broadcasters.contains("HYFM"))
         assertTrue(broadcasters.contains("CRI"))
         assertTrue(broadcasters.contains("BBC"))
-        assertTrue(broadcasters.contains("VOA"))
         assertTrue(broadcasters.contains("RFI"))
+
+        assertTrue(!broadcasters.contains("VOA"))
+        assertTrue(stations.none { it.id.startsWith("voa") })
+        assertTrue(!ids.contains("cri_nhzs"))
+        assertTrue(!ids.contains("cri_vi"))
+        assertTrue(!ids.contains("bbc_vi"))
+
+        assertTrue(ids.contains("hanoi_fm90"))
+        assertTrue(ids.contains("hungyen_fm927"))
+        assertTrue(ids.contains("voh_fm999"))
+        assertTrue(ids.contains("voh_fm956"))
+        assertTrue(ids.contains("voh_am610"))
+        assertTrue(ids.contains("voh_fm877"))
+
+        // Every non-Infomaniak-Icecast station uses HLS .m3u8 / live mountpoint without .mp3
+        assertTrue(
+            stations.filter { it.id != "rfi_vi" }.all { station ->
+                !station.streamUrl.endsWith(".mp3", ignoreCase = true) &&
+                    !station.fallbackStreamUrl.endsWith(".mp3", ignoreCase = true)
+            },
+        )
 
         assertTrue(categories.contains(StationCategory.VIETNAM_DOMESTIC))
         assertTrue(categories.contains(StationCategory.VIETNAMESE_INTL))

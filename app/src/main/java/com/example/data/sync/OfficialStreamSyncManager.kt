@@ -181,8 +181,8 @@ class OfficialStreamSyncManager(
     suspend fun discoverStreamFromUrl(inputUrl: String): String? = withContext(Dispatchers.IO) {
         val trimmed = inputUrl.trim()
         if (trimmed.isBlank()) return@withContext null
-        val lower = trimmed.lowercase()
-        if (lower.endsWith(".m3u8") || lower.endsWith(".mp3") || lower.endsWith(".aac")) {
+        val pathOnly = trimmed.substringBefore('?').lowercase()
+        if (pathOnly.endsWith(".m3u8") || pathOnly.endsWith(".aac")) {
             return@withContext trimmed
         }
         val body = fetchText(trimmed) ?: return@withContext null
@@ -255,7 +255,20 @@ class OfficialStreamSyncManager(
                     val preview = source.buffer.clone().readUtf8()
                     preview.contains("#EXTM3U", ignoreCase = true)
                 } else {
-                    true
+                    // Reject static finite-length audio files (e.g. recorded MP3 podcasts);
+                    // genuine live radio streams are unbounded or carry Icecast/ICY headers.
+                    val hasIcyHeader = response.header("icy-name") != null ||
+                        response.header("icy-metaint") != null ||
+                        response.header("icy-br") != null
+                    val contentLength = response.header("Content-Length")?.toLongOrNull()
+                    if (contentLength != null && contentLength > 0L && !hasIcyHeader) {
+                        return@use false
+                    }
+                    contentType.startsWith("audio/") ||
+                        contentType.contains("ogg") ||
+                        contentType.contains("aac") ||
+                        contentType.contains("octet-stream") ||
+                        hasIcyHeader
                 }
             }
         }.getOrDefault(false)
@@ -264,6 +277,9 @@ class OfficialStreamSyncManager(
     private fun lookupRadioBrowserMirror(station: RadioStationEntity): String? = runCatching {
         val queryTerm = when {
             station.broadcaster.equals("VOV", ignoreCase = true) -> station.id.uppercase()
+            station.broadcaster.equals("VOH", ignoreCase = true) -> "VOH"
+            station.id == "hanoi_fm90" -> "Hanoi"
+            station.id == "hungyen_fm927" -> "Hung Yen"
             else -> station.name.substringBefore("—").substringBefore("(").trim()
         }
         val encoded = URLEncoder.encode(queryTerm, "UTF-8")

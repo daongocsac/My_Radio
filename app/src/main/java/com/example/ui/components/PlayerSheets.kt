@@ -724,7 +724,7 @@ fun AddCustomStationDialog(
                 OutlinedTextField(
                     value = url,
                     onValueChange = { url = it },
-                    label = { Text("Link trang nguồn hoặc .m3u8 / .mp3") },
+                    label = { Text("Link trang nguồn hoặc .m3u8 / .aac") },
                     placeholder = { Text("https://...") },
                     singleLine = true,
                     modifier = Modifier

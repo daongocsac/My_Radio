@@ -5,17 +5,12 @@ import java.net.URI
 object OfficialStreamExtractor {
 
     private val streamUrlRegex = Regex(
-        pattern = """https?://[^\s"'<>\\]+?\.(?:m3u8|mp3|aac|pls|m3u)(?:\?[^\s"'<>\\]*)?""",
+        pattern = """https?://[^\s"'<>\\]+?\.(?:m3u8|aac)(?:\?[^\s"'<>\\]*)?""",
         option = RegexOption.IGNORE_CASE,
     )
 
     private val escapedStreamUrlRegex = Regex(
-        pattern = """https?:\\/\\/[^\s"'<>]+?\.(?:m3u8|mp3|aac)(?:\?[^\s"'<>]*)?""",
-        option = RegexOption.IGNORE_CASE,
-    )
-
-    private val rssEnclosureRegex = Regex(
-        pattern = """<enclosure[^>]+url=["']([^"']+\.(?:mp3|m4a|aac)(?:\?[^"']*)?)["']""",
+        pattern = """https?:\\/\\/[^\s"'<>]+?\.(?:m3u8|aac)(?:\?[^\s"'<>]*)?""",
         option = RegexOption.IGNORE_CASE,
     )
 
@@ -30,7 +25,8 @@ object OfficialStreamExtractor {
     private val urlFallbackRegex = Regex(""""url"\s*:\s*"([^"]+)"""")
 
     /**
-     * Extracts candidate audio stream URLs from an official website HTML, JS config, or RSS feed.
+     * Extracts candidate LIVE audio stream URLs from an official website HTML or JS config.
+     * Excludes static/on-demand .mp3/.m4a files and podcast RSS enclosures.
      * Orders candidates by relevance to [matchHints] (comma-separated tokens).
      */
     fun extractCandidateUrls(
@@ -42,25 +38,20 @@ object OfficialStreamExtractor {
 
         val found = linkedSetOf<String>()
 
-        // 1. RSS / Podcast enclosure URLs (e.g., VOA Tiếng Việt, RFI, BBC feeds)
-        rssEnclosureRegex.findAll(rawContent).forEach { match ->
-            normalizeUrl(match.groupValues[1], baseUrl)?.let { found.add(it) }
-        }
-
-        // 2. HTML5 <audio src="..."> / <source src="...">
+        // 1. HTML5 <audio src="..."> / <source src="..."> pointing to live streams
         audioTagSrcRegex.findAll(rawContent).forEach { match ->
             val candidate = normalizeUrl(match.groupValues[1], baseUrl)
-            if (candidate != null && isLikelyAudioUrl(candidate)) {
+            if (candidate != null && isLikelyLiveStreamUrl(candidate)) {
                 found.add(candidate)
             }
         }
 
-        // 3. Direct .m3u8 / .mp3 / .aac URLs inside HTML/JS
+        // 2. Direct .m3u8 / .aac live stream URLs inside HTML/JS
         streamUrlRegex.findAll(rawContent).forEach { match ->
             normalizeUrl(match.value, baseUrl)?.let { found.add(it) }
         }
 
-        // 4. JSON-escaped URLs (https:\/\/...)
+        // 3. JSON-escaped live stream URLs (https:\/\/...m3u8)
         escapedStreamUrlRegex.findAll(rawContent).forEach { match ->
             val unescaped = match.value.replace("\\/", "/")
             normalizeUrl(unescaped, baseUrl)?.let { found.add(it) }
@@ -72,12 +63,13 @@ object OfficialStreamExtractor {
             .filter { it.isNotEmpty() }
 
         return found
-            .filter { isLikelyAudioUrl(it) }
+            .filter { isLikelyLiveStreamUrl(it) }
             .sortedByDescending { url -> scoreCandidate(url, hints) }
     }
 
     /**
-     * Extracts live stream URLs from Radio-Browser API JSON array response.
+     * Extracts live stream URLs from Radio-Browser API JSON array response,
+     * excluding playlist wrappers and static .mp3/.m4a files.
      */
     fun extractFromRadioBrowserJson(jsonBody: String): List<String> {
         if (jsonBody.isBlank()) return emptyList()
@@ -88,41 +80,40 @@ object OfficialStreamExtractor {
                 ?: urlFallbackRegex.find(block)?.groupValues?.getOrNull(1)
                 ?: return@mapNotNull null
             val unescaped = resolved.replace("\\/", "/")
-            val lower = unescaped.lowercase()
-            if (unescaped.startsWith("http") &&
-                !lower.endsWith(".pls") &&
-                !lower.endsWith(".m3u")
-            ) {
+            if (unescaped.startsWith("http") && isLikelyLiveStreamUrl(unescaped)) {
                 unescaped
             } else {
                 null
             }
-        }.toList()
+        }.sortedByDescending { it.contains(".m3u8", ignoreCase = true) }.toList()
     }
 
-    internal fun isLikelyAudioUrl(url: String): Boolean {
-        val lower = url.lowercase()
-        if (lower.endsWith(".jpg") || lower.endsWith(".png") || lower.endsWith(".svg") ||
-            lower.endsWith(".css") || lower.endsWith(".js")
+    internal fun isLikelyLiveStreamUrl(url: String): Boolean {
+        val pathOnly = url.substringBefore('?').substringBefore('#').lowercase()
+        if (pathOnly.endsWith(".mp3") || pathOnly.endsWith(".m4a") ||
+            pathOnly.endsWith(".wav") || pathOnly.endsWith(".ogg") ||
+            pathOnly.endsWith(".pls") || pathOnly.endsWith(".m3u") ||
+            pathOnly.endsWith(".jpg") || pathOnly.endsWith(".png") ||
+            pathOnly.endsWith(".svg") || pathOnly.endsWith(".css") ||
+            pathOnly.endsWith(".js") || pathOnly.endsWith(".html")
         ) {
             return false
         }
-        return lower.contains(".m3u8") ||
-            lower.contains(".mp3") ||
-            lower.contains(".aac") ||
-            lower.contains(".m4a") ||
-            lower.contains("stream") ||
-            lower.contains("radio") ||
+        val lower = url.lowercase()
+        return pathOnly.endsWith(".m3u8") ||
+            lower.contains(".m3u8") ||
+            pathOnly.endsWith(".aac") ||
             lower.contains("icecast") ||
-            lower.contains("shoutcast")
+            lower.contains("shoutcast") ||
+            lower.contains("bbcmedia") ||
+            lower.contains("/live/")
     }
 
     private fun scoreCandidate(url: String, hints: List<String>): Int {
         val lower = url.lowercase()
         var score = 0
-        if (lower.contains(".m3u8")) score += 40
-        if (lower.contains(".mp3")) score += 30
-        if (lower.contains(".aac")) score += 25
+        if (lower.contains(".m3u8")) score += 100
+        if (lower.contains(".aac")) score += 60
         if (lower.startsWith("https://")) score += 10
         hints.forEachIndexed { index, hint ->
             if (lower.contains(hint)) {

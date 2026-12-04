@@ -29,12 +29,20 @@ class RadioRepository(
             preferences.setCatalogVersion(CuratedStationsCatalog.CATALOG_VERSION)
             return true
         } else if (storedVersion < CuratedStationsCatalog.CATALOG_VERSION) {
+            val currentStations = dao.getAllStationsOnce()
+            CuratedStationsCatalog.deprecatedStationIds.forEach { removedId ->
+                dao.deleteStationById(removedId)
+            }
+            currentStations
+                .filter { !it.isCustom && it.broadcaster.equals("VOA", ignoreCase = true) }
+                .forEach { dao.deleteStationById(it.id) }
             val existingById = dao.getAllStationsOnce().associateBy { it.id }
             val updatedBuiltIns = CuratedStationsCatalog.initialStations().mapNotNull { fresh ->
                 val existing = existingById[fresh.id]
                 when {
                     existing != null -> fresh.copy(isFavorite = existing.isFavorite)
                     storedVersion == 0 -> fresh
+                    storedVersion < 4 && fresh.id in CuratedStationsCatalog.v4AddedStationIds -> fresh
                     else -> null
                 }
             }
