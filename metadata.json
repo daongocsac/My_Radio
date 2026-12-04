@@ -1,0 +1,6 @@
+{
+  "name": "Ngọc Sắc Radio",
+  "description": "Ứng dụng nghe radio trực tuyến đơn giản tập trung vào các đài tiếng Việt (VOV), tiếng Trung (CRI), tiếng Anh (BBC, VOA) và phát thanh tiếng Việt quốc tế (CRI, RFI, BBC, VOA) với liên kết tự động cập nhật từ website nguồn chính thức.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
