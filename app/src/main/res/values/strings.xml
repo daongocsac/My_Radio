@@ -1,6 +1,6 @@
 <resources>
-    <string name="app_name">Ngọc Sắc Radio</string>
-    <string name="subtitle_studio">Những đài phát thanh tôi yêu</string>
+    <string name="app_name">Love Radio</string>
+    <string name="subtitle_studio">Your daily frequency</string>
     <string name="action_sync_sources">Cập nhật nguồn</string>
     <string name="action_syncing">Đang đồng bộ…</string>
     <string name="action_search">Tìm đài phát thanh</string>

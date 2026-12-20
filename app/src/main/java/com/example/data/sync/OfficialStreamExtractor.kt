@@ -106,6 +106,7 @@ object OfficialStreamExtractor {
             lower.contains("icecast") ||
             lower.contains("shoutcast") ||
             lower.contains("bbcmedia") ||
+            lower.contains("revma.com") ||
             lower.contains("/live/")
     }
 
@@ -113,7 +114,7 @@ object OfficialStreamExtractor {
         val lower = url.lowercase()
         var score = 0
         if (lower.contains(".m3u8")) score += 100
-        if (lower.contains(".aac")) score += 60
+        if (lower.contains(".aac") || lower.contains("revma.com")) score += 60
         if (lower.startsWith("https://")) score += 10
         hints.forEachIndexed { index, hint ->
             if (lower.contains(hint)) {

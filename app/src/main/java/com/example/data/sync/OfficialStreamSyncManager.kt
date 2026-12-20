@@ -182,7 +182,10 @@ class OfficialStreamSyncManager(
         val trimmed = inputUrl.trim()
         if (trimmed.isBlank()) return@withContext null
         val pathOnly = trimmed.substringBefore('?').lowercase()
-        if (pathOnly.endsWith(".m3u8") || pathOnly.endsWith(".aac")) {
+        if (pathOnly.endsWith(".m3u8") ||
+            pathOnly.endsWith(".aac") ||
+            pathOnly.contains("revma.com")
+        ) {
             return@withContext trimmed
         }
         val body = fetchText(trimmed) ?: return@withContext null
@@ -222,37 +225,42 @@ class OfficialStreamSyncManager(
             .build()
         httpClient.newCall(request).execute().use { response ->
             if (!response.isSuccessful) return@use null
-            // Read up to 512KB of page/RSS HTML to stay lightweight
+            // Read up to 512KB of page/RSS HTML to stay lightweight on 4G
             val source = response.body?.source() ?: return@use null
-            source.request(512 * 1024L)
-            source.buffer.clone().readUtf8()
+            val maxBytes = 512 * 1024L
+            source.request(maxBytes)
+            val available = source.buffer.size.coerceAtMost(maxBytes)
+            source.buffer.clone().readUtf8(available)
         }
     }.getOrNull()
 
     private fun probeStreamAlive(streamUrl: String): Boolean {
         if (!streamUrl.startsWith("http://") && !streamUrl.startsWith("https://")) return false
+        val isHls = streamUrl.contains(".m3u8", ignoreCase = true)
         return runCatching {
-            val request = Request.Builder()
+            val requestBuilder = Request.Builder()
                 .url(streamUrl)
                 .header(
                     "User-Agent",
                     "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/126.0 Mobile Safari/537.36",
                 )
                 .header("Accept", "*/*")
-                .get()
-                .build()
+                .header("Connection", "close")
+            if (!isHls) {
+                requestBuilder.header("Range", "bytes=0-2047")
+            }
+            val request = requestBuilder.get().build()
             httpClient.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) return@use false
                 val contentType = response.header("Content-Type")?.lowercase().orEmpty()
                 // Reject HTML error pages disguised as 200 OK
                 if (contentType.contains("text/html")) return@use false
                 // For HLS playlists, also verify the manifest actually begins with #EXTM3U
-                if (streamUrl.contains(".m3u8", ignoreCase = true) ||
-                    contentType.contains("mpegurl")
-                ) {
+                if (isHls || contentType.contains("mpegurl")) {
                     val source = response.body?.source() ?: return@use false
                     source.request(1024L)
-                    val preview = source.buffer.clone().readUtf8()
+                    val available = source.buffer.size.coerceAtMost(1024L)
+                    val preview = source.buffer.clone().readUtf8(available)
                     preview.contains("#EXTM3U", ignoreCase = true)
                 } else {
                     // Reject static finite-length audio files (e.g. recorded MP3 podcasts);
@@ -260,8 +268,13 @@ class OfficialStreamSyncManager(
                     val hasIcyHeader = response.header("icy-name") != null ||
                         response.header("icy-metaint") != null ||
                         response.header("icy-br") != null
+                    val isPartialContent = response.code == 206
+                    val contentRange = response.header("Content-Range")
+                    val hasFiniteRangeTotal = contentRange?.substringAfter('/', "")?.toLongOrNull() != null
                     val contentLength = response.header("Content-Length")?.toLongOrNull()
-                    if (contentLength != null && contentLength > 0L && !hasIcyHeader) {
+                    if ((!isPartialContent && contentLength != null && contentLength > 0L && !hasIcyHeader) ||
+                        (isPartialContent && hasFiniteRangeTotal && !hasIcyHeader)
+                    ) {
                         return@use false
                     }
                     contentType.startsWith("audio/") ||

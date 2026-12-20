@@ -43,6 +43,7 @@ class RadioRepository(
                     existing != null -> fresh.copy(isFavorite = existing.isFavorite)
                     storedVersion == 0 -> fresh
                     storedVersion < 4 && fresh.id in CuratedStationsCatalog.v4AddedStationIds -> fresh
+                    storedVersion < 6 && fresh.id in CuratedStationsCatalog.v6AddedStationIds -> fresh
                     else -> null
                 }
             }
@@ -97,18 +98,6 @@ class RadioRepository(
         return outcome
     }
 
-    suspend fun resolvePlayableStreamUrl(station: RadioStationEntity): StationSyncOutcome {
-        val outcome = syncManager.resolvePlayableStreamUrl(station)
-        dao.updateSyncResult(
-            id = outcome.stationId,
-            streamUrl = outcome.resolvedUrl,
-            syncStatus = outcome.syncStatus,
-            lastSyncedAt = outcome.syncedAt,
-            sourceNote = outcome.sourceNote,
-        )
-        return outcome
-    }
-
     suspend fun addCustomStation(
         name: String,
         broadcaster: String,
@@ -119,6 +108,12 @@ class RadioRepository(
         val discoveredStream = syncManager.discoverStreamFromUrl(trimmedUrl) ?: trimmedUrl
         val id = "custom_${System.currentTimeMillis()}"
         val domain = runCatching { java.net.URI(trimmedUrl).host ?: "custom" }.getOrDefault("custom")
+        val streamFormat = when {
+            discoveredStream.contains(".m3u8", ignoreCase = true) -> "HLS Live"
+            discoveredStream.contains(".aac", ignoreCase = true) ||
+                discoveredStream.contains("revma.com", ignoreCase = true) -> "AAC Live"
+            else -> "Audio Live"
+        }
         val entity = RadioStationEntity(
             id = id,
             name = name.trim(),
@@ -131,7 +126,7 @@ class RadioRepository(
             officialDomain = domain,
             streamUrl = discoveredStream,
             fallbackStreamUrl = trimmedUrl,
-            streamFormat = if (discoveredStream.contains(".m3u8")) "HLS" else "Audio",
+            streamFormat = streamFormat,
             accentHex = when (category) {
                 StationCategory.VIETNAM_DOMESTIC -> 0xFFD93829
                 StationCategory.VIETNAMESE_INTL -> 0xFF1D6FD8

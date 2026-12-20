@@ -2,7 +2,14 @@ package com.example.player
 
 import android.content.ComponentName
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.Uri
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
@@ -10,8 +17,10 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
+import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionToken
 import com.example.data.model.RadioStationEntity
+import com.example.data.sync.NetworkStatus
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -34,15 +43,53 @@ class RadioPlayerController(
     private val _playbackState = MutableStateFlow(PlaybackUiState())
     val playbackState: StateFlow<PlaybackUiState> = _playbackState.asStateFlow()
 
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var mediaController: MediaController? = null
     private var pendingStart: Triple<RadioStationEntity, String, Boolean>? = null
+    private var pendingSleepTimerMinutes: Int? = null
     private var activeStation: RadioStationEntity? = null
+    private var activeStreamUrl: String? = null
     private val remainingMirrors = ArrayDeque<String>()
     private var refreshedFromOfficialOnce = false
+    private var autoReconnectOnNetworkReturn = false
+    private var userStopped = true
+    private var networkCallbackRegistered = false
+
+    private val connectivityManager =
+        context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+
+    private val reconnectRunnable = Runnable {
+        val station = activeStation
+        val url = activeStreamUrl ?: station?.streamUrl
+        if (autoReconnectOnNetworkReturn && !userStopped && station != null && !url.isNullOrBlank()) {
+            autoReconnectOnNetworkReturn = false
+            _playbackState.update {
+                it.copy(
+                    currentStationId = station.id,
+                    isBuffering = true,
+                    errorMessage = null,
+                )
+            }
+            startMediaItem(station, url)
+        }
+    }
+
+    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) {
+            if (autoReconnectOnNetworkReturn && !userStopped && activeStation != null) {
+                mainHandler.removeCallbacks(reconnectRunnable)
+                // Brief settle delay when handing over between Wi-Fi and 4G towers
+                mainHandler.postDelayed(reconnectRunnable, 800L)
+            }
+        }
+    }
 
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
+            if (isPlaying) {
+                autoReconnectOnNetworkReturn = false
+            }
             _playbackState.update {
                 it.copy(
                     isPlaying = isPlaying,
@@ -68,7 +115,23 @@ class RadioPlayerController(
             mediaController?.stop()
             mediaController?.clearMediaItems()
 
+            if (userStopped) return
+
             val station = activeStation
+            val hasNetwork = NetworkStatus.isConnected(context)
+
+            if (!hasNetwork && station != null) {
+                autoReconnectOnNetworkReturn = true
+                _playbackState.update {
+                    it.copy(
+                        isPlaying = false,
+                        isBuffering = false,
+                        errorMessage = "Mất kết nối mạng — sẽ tự phát lại khi có sóng.",
+                    )
+                }
+                return
+            }
+
             val nextMirror = remainingMirrors.removeFirstOrNull()
             if (station != null && nextMirror != null) {
                 _playbackState.update {
@@ -94,6 +157,7 @@ class RadioPlayerController(
                 return
             }
 
+            autoReconnectOnNetworkReturn = station != null
             _playbackState.update {
                 it.copy(
                     isPlaying = false,
@@ -105,6 +169,7 @@ class RadioPlayerController(
     }
 
     fun connect() {
+        registerNetworkCallback()
         if (controllerFuture != null) return
         val sessionToken = SessionToken(
             context,
@@ -119,6 +184,10 @@ class RadioPlayerController(
                     mediaController = controller
                     controller.addListener(playerListener)
                     syncFromController(controller)
+                    pendingSleepTimerMinutes?.let { minutes ->
+                        pendingSleepTimerMinutes = null
+                        sendSleepTimerCommand(controller, minutes)
+                    }
                     pendingStart?.let { (station, url, usingFallback) ->
                         pendingStart = null
                         playResolvedUrl(station, url, usingFallback)
@@ -129,17 +198,16 @@ class RadioPlayerController(
         )
     }
 
-    fun markBuffering(station: RadioStationEntity) {
-        activeStation = station
-        _playbackState.update {
-            it.copy(
-                currentStationId = station.id,
-                isPlaying = false,
-                isBuffering = true,
-                errorMessage = null,
-                usingFallback = false,
-            )
-        }
+    fun playStationDirectly(station: RadioStationEntity) {
+        val primaryUrl = listOf(station.streamUrl, station.fallbackStreamUrl)
+            .firstOrNull { it.isNotBlank() }
+            ?: station.backupUrls.split(',').map { it.trim() }.firstOrNull { it.isNotBlank() }
+            ?: run {
+                failCurrentPlayback("Đài ${station.name} chưa có link phát hợp lệ.")
+                return
+            }
+        val usingFallback = primaryUrl != station.streamUrl
+        playResolvedUrl(station, primaryUrl, usingFallback = usingFallback)
     }
 
     fun playResolvedUrl(
@@ -149,7 +217,11 @@ class RadioPlayerController(
         isAutoRefreshRetry: Boolean = false,
     ) {
         val current = mediaController
+        userStopped = false
+        autoReconnectOnNetworkReturn = false
+        mainHandler.removeCallbacks(reconnectRunnable)
         activeStation = station
+        activeStreamUrl = resolvedUrl
         if (!isAutoRefreshRetry) {
             refreshedFromOfficialOnce = false
         }
@@ -172,12 +244,36 @@ class RadioPlayerController(
         startMediaItem(station, resolvedUrl)
     }
 
+    fun getActiveStreamUrl(): String? = activeStreamUrl
+
     fun isCurrentlyActive(stationId: String): Boolean {
         val state = _playbackState.value
         return state.currentStationId == stationId && (state.isPlaying || state.isBuffering)
     }
 
+    fun setSleepTimer(minutes: Int?) {
+        val safeMinutes = (minutes ?: 0).coerceAtLeast(0)
+        val controller = mediaController
+        if (controller == null) {
+            pendingSleepTimerMinutes = safeMinutes
+            connect()
+            return
+        }
+        sendSleepTimerCommand(controller, safeMinutes)
+    }
+
+    private fun sendSleepTimerCommand(controller: MediaController, minutes: Int) {
+        val args = Bundle().apply {
+            putInt(RadioPlaybackService.EXTRA_MINUTES, minutes)
+        }
+        controller.sendCustomCommand(
+            SessionCommand(RadioPlaybackService.ACTION_SET_SLEEP_TIMER, Bundle.EMPTY),
+            args,
+        )
+    }
+
     fun failCurrentPlayback(message: String) {
+        mainHandler.removeCallbacks(reconnectRunnable)
         mediaController?.stop()
         mediaController?.clearMediaItems()
         _playbackState.update {
@@ -190,6 +286,9 @@ class RadioPlayerController(
     }
 
     fun pause() {
+        userStopped = true
+        autoReconnectOnNetworkReturn = false
+        mainHandler.removeCallbacks(reconnectRunnable)
         // Stop & clear live stream so MediaCodec decoder is cleanly released instead of idling.
         mediaController?.stop()
         mediaController?.clearMediaItems()
@@ -197,6 +296,9 @@ class RadioPlayerController(
     }
 
     fun stop() {
+        userStopped = true
+        autoReconnectOnNetworkReturn = false
+        mainHandler.removeCallbacks(reconnectRunnable)
         mediaController?.stop()
         mediaController?.clearMediaItems()
         _playbackState.update {
@@ -209,10 +311,31 @@ class RadioPlayerController(
     }
 
     fun release() {
+        mainHandler.removeCallbacks(reconnectRunnable)
+        unregisterNetworkCallback()
         mediaController?.removeListener(playerListener)
         controllerFuture?.let { MediaController.releaseFuture(it) }
         controllerFuture = null
         mediaController = null
+    }
+
+    private fun registerNetworkCallback() {
+        if (networkCallbackRegistered) return
+        val cm = connectivityManager ?: return
+        runCatching {
+            val request = NetworkRequest.Builder()
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                .build()
+            cm.registerNetworkCallback(request, networkCallback)
+            networkCallbackRegistered = true
+        }
+    }
+
+    private fun unregisterNetworkCallback() {
+        if (!networkCallbackRegistered) return
+        val cm = connectivityManager ?: return
+        runCatching { cm.unregisterNetworkCallback(networkCallback) }
+        networkCallbackRegistered = false
     }
 
     private fun buildMirrorQueue(station: RadioStationEntity, excludeUrl: String): List<String> {
@@ -229,6 +352,7 @@ class RadioPlayerController(
 
     private fun startMediaItem(station: RadioStationEntity, url: String) {
         val controller = mediaController ?: return
+        activeStreamUrl = url
         val metadata = MediaMetadata.Builder()
             .setTitle(station.name)
             .setArtist("${station.broadcaster} • ${station.languageLabel}")
@@ -252,6 +376,7 @@ class RadioPlayerController(
     private fun syncFromController(controller: MediaController) {
         val playingMediaId = controller.currentMediaItem?.mediaId
         if (playingMediaId != null) {
+            userStopped = !controller.playWhenReady
             _playbackState.update {
                 it.copy(
                     currentStationId = playingMediaId,

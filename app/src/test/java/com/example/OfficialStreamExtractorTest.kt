@@ -98,6 +98,29 @@ class OfficialStreamExtractorTest {
         assertTrue(ids.contains("voh_fm956"))
         assertTrue(ids.contains("voh_am610"))
         assertTrue(ids.contains("voh_fm877"))
+        assertTrue(ids.contains("haiphong_fm1022"))
+        assertTrue(ids.contains("cham_radio"))
+        assertTrue(ids.contains("xone_fm"))
+        assertTrue(ids.contains("cnr_yyzs"))
+        assertTrue(ids.contains("cnr_classic"))
+        assertTrue(ids.contains("cnr_classical"))
+        assertTrue(ids.contains("cnr_intl_pop"))
+        assertTrue(ids.contains("bcc_iradio_963"))
+        assertTrue(ids.contains("asiafm_927"))
+        assertTrue(ids.contains("bcc_ilike_radio"))
+        assertTrue(ids.contains("taipei_classical"))
+
+        // Verify updated primary/backup links requested by user
+        val hungYen = stations.first { it.id == "hungyen_fm927" }
+        assertEquals(
+            "https://live.mediatech.vn/live/285f5449d7d7d2946e0bd2d54b7e60f25a4/playlist.m3u8",
+            hungYen.streamUrl,
+        )
+        val hanoi90 = stations.first { it.id == "hanoi_fm90" }
+        assertTrue(hanoi90.backupUrls.contains("http://14.162.146.90:8000/HANOI90"))
+
+        // Verify revma.com AAC live stream recognition
+        assertTrue(OfficialStreamExtractor.isLikelyLiveStreamUrl("https://stream.rcs.revma.com/ndk05tyy2tzuv"))
 
         // Every non-Infomaniak-Icecast station uses HLS .m3u8 / live mountpoint without .mp3
         assertTrue(

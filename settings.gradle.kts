@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "Ngọc Sắc Radio"
+rootProject.name = "Love Radio"
 
 include(":app")

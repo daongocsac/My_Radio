@@ -367,17 +367,6 @@ private fun StudioHeader(
     onOpenAddStation: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val rotationTransition = rememberInfiniteTransition(label = "sync_spin")
-    val syncAngle by rotationTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "sync_angle",
-    )
-
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.large,
@@ -416,17 +405,33 @@ private fun StudioHeader(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = stringResource(R.string.app_name),
-                            style = MaterialTheme.typography.headlineMedium,
-                            color = Color(0xFFF6F2EA),
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Image(
+                            painter = painterResource(id = R.drawable.img_love_radio_logo),
+                            contentDescription = stringResource(R.string.app_name),
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.size(44.dp),
                         )
-                        Text(
-                            text = stringResource(R.string.subtitle_studio),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color(0xFFB8C2D8),
-                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.app_name),
+                                style = MaterialTheme.typography.headlineMedium,
+                                color = Color(0xFFF6F2EA),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = stringResource(R.string.subtitle_studio),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color(0xFFB8C2D8),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
 
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -463,20 +468,7 @@ private fun StudioHeader(
                                 .size(48.dp)
                                 .testTag("sync_sources_button"),
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Sync,
-                                contentDescription = stringResource(R.string.action_sync_sources),
-                                tint = if (uiState.isSyncing) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    Color(0xFFF6F2EA)
-                                },
-                                modifier = if (uiState.isSyncing) {
-                                    Modifier.rotate(syncAngle)
-                                } else {
-                                    Modifier
-                                },
-                            )
+                            SyncActionIcon(isSyncing = uiState.isSyncing)
                         }
                     }
                 }
@@ -837,5 +829,33 @@ private fun DockedMiniPlayer(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun SyncActionIcon(isSyncing: Boolean) {
+    if (isSyncing) {
+        val rotationTransition = rememberInfiniteTransition(label = "sync_spin")
+        val syncAngle by rotationTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1000, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart,
+            ),
+            label = "sync_angle",
+        )
+        Icon(
+            imageVector = Icons.Rounded.Sync,
+            contentDescription = stringResource(R.string.action_sync_sources),
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.rotate(syncAngle),
+        )
+    } else {
+        Icon(
+            imageVector = Icons.Rounded.Sync,
+            contentDescription = stringResource(R.string.action_sync_sources),
+            tint = Color(0xFFF6F2EA),
+        )
     }
 }

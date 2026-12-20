@@ -10,18 +10,18 @@ import com.example.data.model.StationCategory
 import com.example.data.model.StationFilter
 import com.example.data.model.SyncStatus
 import com.example.data.repository.RadioRepository
+import com.example.data.sync.NetworkStatus
 import com.example.data.sync.OfficialStreamSyncManager
 import com.example.player.PlaybackUiState
+import com.example.player.RadioPlaybackService
 import com.example.player.RadioPlayerController
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 data class RadioUiState(
@@ -53,11 +53,7 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
     private val isSearchOpen = MutableStateFlow(false)
     private val isSyncing = MutableStateFlow(false)
     private val syncStatusBanner = MutableStateFlow<String?>(null)
-    private val sleepTimerRemainingMinutes = MutableStateFlow<Int?>(null)
     private val localSelectedStationId = MutableStateFlow<String?>(null)
-
-    private var sleepTimerJob: Job? = null
-    private var resolvePlaybackJob: Job? = null
 
     init {
         val db = RadioDatabase.getInstance(application)
@@ -71,43 +67,34 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
         playerController.connect()
 
         viewModelScope.launch {
+            RadioPlaybackService.sleepTimerExpiredEvents.collect {
+                syncStatusBanner.value = "Đã tự động tắt đài theo hẹn giờ."
+            }
+        }
+
+        viewModelScope.launch {
             val catalogUpdated = repository.ensureSeeded()
             localSelectedStationId.value = repository.lastStationId.first()
             val lastSync = repository.lastGlobalSyncAt.first()
-            val sixHoursMillis = 6 * 60 * 60 * 1000L
-            if (catalogUpdated || lastSync == 0L || (System.currentTimeMillis() - lastSync) > sixHoursMillis) {
+            val twentyFourHoursMillis = 24 * 60 * 60 * 1000L
+            val isStale = lastSync == 0L || (System.currentTimeMillis() - lastSync) > twentyFourHoursMillis
+            // Only auto-sync in background when on unmetered Wi-Fi (saves 4G data and battery).
+            // Users can always tap Sync manually on 4G at any time.
+            val canAutoSync = NetworkStatus.isConnected(application) && NetworkStatus.isUnmetered(application)
+            if ((catalogUpdated || isStale) && canAutoSync) {
                 syncAllOfficialSources(silentIfUnchanged = true)
             }
         }
     }
 
-    private val baseFlow = combine(
+    // Derived list/counts recompute only when stations, filter, or searchQuery change
+    // — not on playback buffering ticks, timer countdowns, or snackbar updates.
+    private val filteredSectionFlow = combine(
         repository.stations,
         repository.selectedFilter,
         searchQuery,
         isSearchOpen,
     ) { stations, filter, query, searchVisible ->
-        Quad(stations, filter, query, searchVisible)
-    }
-
-    private val syncFlow = combine(
-        isSyncing,
-        repository.lastGlobalSyncAt,
-        syncStatusBanner,
-        sleepTimerRemainingMinutes,
-    ) { syncing, lastSync, banner, sleepMinutes ->
-        Quad(syncing, lastSync, banner, sleepMinutes)
-    }
-
-    val uiState: StateFlow<RadioUiState> = combine(
-        baseFlow,
-        syncFlow,
-        playerController.playbackState,
-        localSelectedStationId,
-    ) { base, sync, playback, lastSelectedId ->
-        val (stations, filter, query, searchVisible) = base
-        val (syncing, lastSync, banner, sleepMinutes) = sync
-
         val counts = buildMap {
             put(StationFilter.FAVORITES, stations.count { it.isFavorite })
             put(StationFilter.ALL, stations.size)
@@ -147,24 +134,49 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
-        val activeId = playback.currentStationId ?: lastSelectedId
-        val activeStation = stations.find { it.id == activeId }
-            ?: stations.firstOrNull { it.isFavorite }
-            ?: stations.firstOrNull()
-
-        RadioUiState(
+        FilteredSection(
             stations = stations,
             filteredStations = finalFiltered,
             selectedFilter = filter,
             searchQuery = query,
             isSearchOpen = searchVisible,
+            filterCounts = counts,
+        )
+    }.distinctUntilChanged()
+
+    private val syncFlow = combine(
+        isSyncing,
+        repository.lastGlobalSyncAt,
+        syncStatusBanner,
+        RadioPlaybackService.sleepTimerRemainingMinutes,
+    ) { syncing, lastSync, banner, sleepMinutes ->
+        SyncSection(syncing, lastSync, banner, sleepMinutes)
+    }
+
+    val uiState: StateFlow<RadioUiState> = combine(
+        filteredSectionFlow,
+        syncFlow,
+        playerController.playbackState,
+        localSelectedStationId,
+    ) { base, sync, playback, lastSelectedId ->
+        val activeId = playback.currentStationId ?: lastSelectedId
+        val activeStation = base.stations.find { it.id == activeId }
+            ?: base.stations.firstOrNull { it.isFavorite }
+            ?: base.stations.firstOrNull()
+
+        RadioUiState(
+            stations = base.stations,
+            filteredStations = base.filteredStations,
+            selectedFilter = base.selectedFilter,
+            searchQuery = base.searchQuery,
+            isSearchOpen = base.isSearchOpen,
             currentStation = activeStation,
             playback = playback,
-            isSyncing = syncing,
-            lastGlobalSyncAt = lastSync,
-            syncStatusBanner = banner,
-            sleepTimerRemainingMinutes = sleepMinutes,
-            filterCounts = counts,
+            isSyncing = sync.isSyncing,
+            lastGlobalSyncAt = sync.lastGlobalSyncAt,
+            syncStatusBanner = sync.syncStatusBanner,
+            sleepTimerRemainingMinutes = sync.sleepTimerRemainingMinutes,
+            filterCounts = base.filterCounts,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -196,10 +208,9 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
             repository.saveLastStationId(station.id)
         }
         if (playerController.isCurrentlyActive(station.id)) {
-            resolvePlaybackJob?.cancel()
             playerController.pause()
         } else {
-            startStationWithPreFlightResolution(station)
+            playerController.playStationDirectly(station)
         }
     }
 
@@ -209,7 +220,6 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun stopPlayback() {
-        resolvePlaybackJob?.cancel()
         playerController.stop()
     }
 
@@ -221,7 +231,7 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
         val next = list[(index + 1) % list.size]
         localSelectedStationId.value = next.id
         viewModelScope.launch { repository.saveLastStationId(next.id) }
-        startStationWithPreFlightResolution(next)
+        playerController.playStationDirectly(next)
     }
 
     fun playPreviousStation() {
@@ -233,32 +243,7 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
         val prev = list[prevIndex]
         localSelectedStationId.value = prev.id
         viewModelScope.launch { repository.saveLastStationId(prev.id) }
-        startStationWithPreFlightResolution(prev)
-    }
-
-    private fun startStationWithPreFlightResolution(station: RadioStationEntity) {
-        resolvePlaybackJob?.cancel()
-        playerController.markBuffering(station)
-        resolvePlaybackJob = viewModelScope.launch {
-            val outcome = runCatching { repository.resolvePlayableStreamUrl(station) }.getOrNull()
-            if (outcome == null || outcome.syncStatus == SyncStatus.OFFLINE) {
-                playerController.failCurrentPlayback(
-                    "Luồng phát ${station.name} tạm gián đoạn. Vui lòng thử lại hoặc chọn đài khác.",
-                )
-            } else {
-                val updated = station.copy(
-                    streamUrl = outcome.resolvedUrl,
-                    syncStatus = outcome.syncStatus,
-                    lastSyncedAt = outcome.syncedAt,
-                    sourceNote = outcome.sourceNote,
-                )
-                playerController.playResolvedUrl(
-                    station = updated,
-                    resolvedUrl = outcome.resolvedUrl,
-                    usingFallback = outcome.syncStatus == SyncStatus.FALLBACK,
-                )
-            }
-        }
+        playerController.playStationDirectly(prev)
     }
 
     fun toggleFavorite(station: RadioStationEntity) {
@@ -269,6 +254,12 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
 
     fun syncAllOfficialSources(silentIfUnchanged: Boolean = false) {
         if (isSyncing.value) return
+        if (!NetworkStatus.isConnected(getApplication())) {
+            if (!silentIfUnchanged) {
+                syncStatusBanner.value = "Không có kết nối mạng để cập nhật nguồn phát."
+            }
+            return
+        }
         viewModelScope.launch {
             isSyncing.value = true
             val outcomes = runCatching { repository.syncAllFromOfficialSources() }.getOrNull()
@@ -297,15 +288,22 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
 
     fun syncSingleStation(stationId: String) {
         if (isSyncing.value) return
+        if (!NetworkStatus.isConnected(getApplication())) {
+            syncStatusBanner.value = "Không có kết nối mạng để cập nhật nguồn phát."
+            return
+        }
         viewModelScope.launch {
             isSyncing.value = true
             val outcome = runCatching { repository.syncSingleStation(stationId) }.getOrNull()
             isSyncing.value = false
             if (outcome != null) {
                 syncStatusBanner.value = outcome.sourceNote
+                val activeUrl = playerController.getActiveStreamUrl()
+                // Only restart playback if the resolved URL actually changed
                 if (uiState.value.currentStation?.id == stationId &&
                     uiState.value.playback.isPlaying &&
-                    outcome.syncStatus != SyncStatus.OFFLINE
+                    outcome.syncStatus != SyncStatus.OFFLINE &&
+                    outcome.resolvedUrl != activeUrl
                 ) {
                     val refreshed = uiState.value.stations.find { it.id == stationId }
                     if (refreshed != null) {
@@ -321,11 +319,17 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun handleLiveRefreshOnPlaybackError(failedStation: RadioStationEntity) {
+        if (!NetworkStatus.isConnected(getApplication())) {
+            playerController.failCurrentPlayback(
+                "Mất kết nối mạng — sẽ tự phát lại khi có sóng.",
+            )
+            return
+        }
         viewModelScope.launch {
             val outcome = runCatching { repository.syncSingleStation(failedStation.id) }.getOrNull()
             if (outcome != null &&
                 outcome.syncStatus != SyncStatus.OFFLINE &&
-                outcome.resolvedUrl != failedStation.streamUrl
+                outcome.resolvedUrl != playerController.getActiveStreamUrl()
             ) {
                 val updatedStation = failedStation.copy(
                     streamUrl = outcome.resolvedUrl,
@@ -371,7 +375,6 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
             if (uiState.value.playback.currentStationId == station.id ||
                 uiState.value.currentStation?.id == station.id
             ) {
-                resolvePlaybackJob?.cancel()
                 playerController.stop()
                 if (localSelectedStationId.value == station.id) {
                     localSelectedStationId.value = null
@@ -390,20 +393,7 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setSleepTimer(minutes: Int?) {
-        sleepTimerJob?.cancel()
-        sleepTimerRemainingMinutes.value = minutes
-        if (minutes == null || minutes <= 0) return
-
-        sleepTimerJob = viewModelScope.launch {
-            var remaining = minutes
-            while (remaining > 0) {
-                delay(60_000L)
-                remaining -= 1
-                sleepTimerRemainingMinutes.value = if (remaining > 0) remaining else null
-            }
-            playerController.pause()
-            syncStatusBanner.value = "Đã tự động tắt đài theo hẹn giờ."
-        }
+        playerController.setSleepTimer(minutes)
     }
 
     fun dismissSyncBanner() {
@@ -411,10 +401,23 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     override fun onCleared() {
-        sleepTimerJob?.cancel()
         playerController.release()
         super.onCleared()
     }
 
-    private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
+    private data class FilteredSection(
+        val stations: List<RadioStationEntity>,
+        val filteredStations: List<RadioStationEntity>,
+        val selectedFilter: StationFilter,
+        val searchQuery: String,
+        val isSearchOpen: Boolean,
+        val filterCounts: Map<StationFilter, Int>,
+    )
+
+    private data class SyncSection(
+        val isSyncing: Boolean,
+        val lastGlobalSyncAt: Long,
+        val syncStatusBanner: String?,
+        val sleepTimerRemainingMinutes: Int?,
+    )
 }

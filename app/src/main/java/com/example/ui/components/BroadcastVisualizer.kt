@@ -24,17 +24,43 @@ fun BroadcastEqualizerBars(
     modifier: Modifier = Modifier,
     barCount: Int = 4,
 ) {
-    val transition = rememberInfiniteTransition(label = "eq_bars")
-    val phase by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = (2f * PI).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1200, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "eq_phase",
-    )
+    if (isPlaying) {
+        val transition = rememberInfiniteTransition(label = "eq_bars")
+        val phase by transition.animateFloat(
+            initialValue = 0f,
+            targetValue = (2f * PI).toFloat(),
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1200, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart,
+            ),
+            label = "eq_phase",
+        )
+        EqualizerCanvas(
+            isPlaying = true,
+            phase = phase,
+            barColor = barColor,
+            barCount = barCount,
+            modifier = modifier,
+        )
+    } else {
+        EqualizerCanvas(
+            isPlaying = false,
+            phase = 0f,
+            barColor = barColor,
+            barCount = barCount,
+            modifier = modifier,
+        )
+    }
+}
 
+@Composable
+private fun EqualizerCanvas(
+    isPlaying: Boolean,
+    phase: Float,
+    barColor: Color,
+    barCount: Int,
+    modifier: Modifier,
+) {
     Canvas(modifier = modifier) {
         val gap = size.width * 0.14f
         val totalGaps = gap * (barCount - 1)
@@ -73,17 +99,46 @@ fun StudioTunerWaveform(
     trackColor: Color,
     modifier: Modifier = Modifier,
 ) {
-    val transition = rememberInfiniteTransition(label = "studio_wave")
-    val phase by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = (2f * PI).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1800, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "wave_phase",
-    )
+    if (isPlaying || isBuffering) {
+        val transition = rememberInfiniteTransition(label = "studio_wave")
+        val phase by transition.animateFloat(
+            initialValue = 0f,
+            targetValue = (2f * PI).toFloat(),
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1800, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart,
+            ),
+            label = "wave_phase",
+        )
+        WaveformCanvas(
+            isPlaying = isPlaying,
+            isBuffering = isBuffering,
+            phase = phase,
+            accentColor = accentColor,
+            trackColor = trackColor,
+            modifier = modifier,
+        )
+    } else {
+        WaveformCanvas(
+            isPlaying = false,
+            isBuffering = false,
+            phase = 0f,
+            accentColor = accentColor,
+            trackColor = trackColor,
+            modifier = modifier,
+        )
+    }
+}
 
+@Composable
+private fun WaveformCanvas(
+    isPlaying: Boolean,
+    isBuffering: Boolean,
+    phase: Float,
+    accentColor: Color,
+    trackColor: Color,
+    modifier: Modifier,
+) {
     Canvas(modifier = modifier) {
         val tickCount = 28
         val step = size.width / tickCount
