@@ -40,10 +40,21 @@ class RadioRepository(
             val updatedBuiltIns = CuratedStationsCatalog.initialStations().mapNotNull { fresh ->
                 val existing = existingById[fresh.id]
                 when {
+                    existing != null && existing.sourceNote.startsWith(MANUAL_SOURCE_NOTE_PREFIX) ->
+                        fresh.copy(
+                            isFavorite = existing.isFavorite,
+                            streamUrl = existing.streamUrl,
+                            fallbackStreamUrl = existing.fallbackStreamUrl,
+                            streamFormat = existing.streamFormat,
+                            lastSyncedAt = existing.lastSyncedAt,
+                            syncStatus = existing.syncStatus,
+                            sourceNote = existing.sourceNote,
+                        )
                     existing != null -> fresh.copy(isFavorite = existing.isFavorite)
                     storedVersion == 0 -> fresh
                     storedVersion < 4 && fresh.id in CuratedStationsCatalog.v4AddedStationIds -> fresh
                     storedVersion < 6 && fresh.id in CuratedStationsCatalog.v6AddedStationIds -> fresh
+                    storedVersion < 7 && fresh.id in CuratedStationsCatalog.v7AddedStationIds -> fresh
                     else -> null
                 }
             }
@@ -71,6 +82,7 @@ class RadioRepository(
     suspend fun syncAllFromOfficialSources(): List<StationSyncOutcome> {
         ensureSeeded()
         val currentStations = dao.getAllStationsOnce()
+            .filterNot { it.sourceNote.startsWith(MANUAL_SOURCE_NOTE_PREFIX) }
         val outcomes = syncManager.syncAllStations(currentStations)
         outcomes.forEach { outcome ->
             dao.updateSyncResult(
@@ -143,6 +155,54 @@ class RadioRepository(
         return entity
     }
 
+    suspend fun saveManualStreamUrls(
+        stationId: String,
+        newStreamUrl: String,
+        newFallbackUrl: String,
+    ): RadioStationEntity? {
+        val station = dao.getStationById(stationId) ?: return null
+        val trimmedPrimary = newStreamUrl.trim()
+        if (!trimmedPrimary.startsWith("http://", ignoreCase = true) &&
+            !trimmedPrimary.startsWith("https://", ignoreCase = true)
+        ) {
+            return null
+        }
+        val trimmedFallbackInput = newFallbackUrl.trim()
+        val resolvedFallback = when {
+            trimmedFallbackInput.startsWith("http://", ignoreCase = true) ||
+                trimmedFallbackInput.startsWith("https://", ignoreCase = true) -> trimmedFallbackInput
+            trimmedFallbackInput.isEmpty() &&
+                station.streamUrl.isNotBlank() &&
+                station.streamUrl != trimmedPrimary -> station.streamUrl
+            trimmedFallbackInput.isEmpty() -> ""
+            else -> station.fallbackStreamUrl
+        }
+        val format = when {
+            trimmedPrimary.contains(".m3u8", ignoreCase = true) -> "HLS Live"
+            trimmedPrimary.contains(".aac", ignoreCase = true) ||
+                trimmedPrimary.contains("revma.com", ignoreCase = true) -> "AAC Live"
+            else -> "Audio Live"
+        }
+        val now = System.currentTimeMillis()
+        dao.updateManualStreams(
+            id = stationId,
+            streamUrl = trimmedPrimary,
+            fallbackStreamUrl = resolvedFallback,
+            streamFormat = format,
+            syncStatus = com.example.data.model.SyncStatus.UPDATED,
+            lastSyncedAt = now,
+            sourceNote = MANUAL_SOURCE_NOTE_PREFIX,
+        )
+        return station.copy(
+            streamUrl = trimmedPrimary,
+            fallbackStreamUrl = resolvedFallback,
+            streamFormat = format,
+            syncStatus = com.example.data.model.SyncStatus.UPDATED,
+            lastSyncedAt = now,
+            sourceNote = MANUAL_SOURCE_NOTE_PREFIX,
+        )
+    }
+
     suspend fun deleteStation(stationId: String) {
         dao.deleteStationById(stationId)
     }
@@ -150,5 +210,9 @@ class RadioRepository(
     suspend fun restoreDefaultStations() {
         dao.insertAll(CuratedStationsCatalog.initialStations())
         preferences.setCatalogVersion(CuratedStationsCatalog.CATALOG_VERSION)
+    }
+
+    companion object {
+        const val MANUAL_SOURCE_NOTE_PREFIX = "Đã cập nhật thủ công"
     }
 }

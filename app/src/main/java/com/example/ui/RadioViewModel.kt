@@ -370,6 +370,32 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun updateStationManualStream(
+        stationId: String,
+        streamUrl: String,
+        fallbackUrl: String,
+    ) {
+        viewModelScope.launch {
+            val updated = runCatching {
+                repository.saveManualStreamUrls(stationId, streamUrl, fallbackUrl)
+            }.getOrNull()
+            if (updated == null) {
+                syncStatusBanner.value = "Link không hợp lệ. Vui lòng nhập link bắt đầu bằng http:// hoặc https://."
+                return@launch
+            }
+            syncStatusBanner.value = "Đã lưu link thủ công cho đài ${updated.name}."
+            if (uiState.value.playback.currentStationId == stationId &&
+                (uiState.value.playback.isPlaying || uiState.value.playback.isBuffering)
+            ) {
+                playerController.playResolvedUrl(
+                    station = updated,
+                    resolvedUrl = updated.streamUrl,
+                    usingFallback = false,
+                )
+            }
+        }
+    }
+
     fun deleteStation(station: RadioStationEntity) {
         viewModelScope.launch {
             if (uiState.value.playback.currentStationId == station.id ||

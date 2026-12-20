@@ -23,6 +23,8 @@
     <string name="sleep_timer_off">Tắt hẹn giờ</string>
     <string name="source_info_title">Thông tin nguồn phát chính thức</string>
     <string name="source_refresh_one">Cập nhật link từ trang nguồn</string>
+    <string name="source_edit_manual">Cập nhật link thủ công</string>
+    <string name="source_save_manual">Lưu link mới</string>
     <string name="source_open_web">Mở website chính thức</string>
     <string name="empty_favorites_title">Chưa có đài yêu thích</string>
     <string name="empty_favorites_subtitle">Nhấn biểu tượng trái tim trên bất kỳ đài nào để lưu vào danh sách nghe nhanh.</string>

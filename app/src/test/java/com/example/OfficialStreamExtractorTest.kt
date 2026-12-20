@@ -101,14 +101,32 @@ class OfficialStreamExtractorTest {
         assertTrue(ids.contains("haiphong_fm1022"))
         assertTrue(ids.contains("cham_radio"))
         assertTrue(ids.contains("xone_fm"))
-        assertTrue(ids.contains("cnr_yyzs"))
-        assertTrue(ids.contains("cnr_classic"))
-        assertTrue(ids.contains("cnr_classical"))
-        assertTrue(ids.contains("cnr_intl_pop"))
-        assertTrue(ids.contains("bcc_iradio_963"))
-        assertTrue(ids.contains("asiafm_927"))
-        assertTrue(ids.contains("bcc_ilike_radio"))
-        assertTrue(ids.contains("taipei_classical"))
+
+        val chineseStations = stations.filter { it.category == StationCategory.CHINESE }
+        assertEquals(14, chineseStations.size)
+        val expectedChineseIds = setOf(
+            "cnr_zgzs",
+            "cnr_jjzs",
+            "cri_news_905",
+            "cri_hyhq",
+            "bj_news_1006",
+            "sh_news_934",
+            "cnr_yyzs",
+            "cnr_classic",
+            "cnr_classical",
+            "cnr_minle",
+            "cri_oldies",
+            "bj_music_974",
+            "asiafm_927",
+            "family977_classical",
+        )
+        assertEquals(expectedChineseIds, chineseStations.map { it.id }.toSet())
+        assertTrue(!ids.contains("cri_easyfm"))
+        assertTrue(!ids.contains("cri_hitfm"))
+        assertTrue(!ids.contains("cnr_intl_pop"))
+        assertTrue(!ids.contains("bcc_iradio_963"))
+        assertTrue(!ids.contains("bcc_ilike_radio"))
+        assertTrue(!ids.contains("taipei_classical"))
 
         // Verify updated primary/backup links requested by user
         val hungYen = stations.first { it.id == "hungyen_fm927" }
@@ -122,9 +140,10 @@ class OfficialStreamExtractorTest {
         // Verify revma.com AAC live stream recognition
         assertTrue(OfficialStreamExtractor.isLikelyLiveStreamUrl("https://stream.rcs.revma.com/ndk05tyy2tzuv"))
 
-        // Every non-Infomaniak-Icecast station uses HLS .m3u8 / live mountpoint without .mp3
+        // Only explicitly configured live Icecast/HTTP-audio mountpoints use .mp3 suffix
+        val allowedLiveMp3Ids = setOf("rfi_vi", "sh_news_934", "family977_classical")
         assertTrue(
-            stations.filter { it.id != "rfi_vi" }.all { station ->
+            stations.filter { it.id !in allowedLiveMp3Ids }.all { station ->
                 !station.streamUrl.endsWith(".mp3", ignoreCase = true) &&
                     !station.fallbackStreamUrl.endsWith(".mp3", ignoreCase = true)
             },

@@ -1,6 +1,6 @@
 {
   "name": "Love Radio",
-  "description": "Love Radio — Your daily frequency. Ứng dụng nghe radio trực tuyến gọn nhẹ với 31 kênh phát thanh trực tiếp tiếng Việt, quốc tế, Trung Quốc, Đài Loan và tiếng Anh, tối ưu ổn định cho 4G.",
+  "description": "Love Radio — Your daily frequency. Ứng dụng nghe radio trực tuyến gọn nhẹ với 33 kênh phát thanh trực tiếp tiếng Việt, quốc tế, Trung Quốc, Đài Loan và tiếng Anh, tối ưu ổn định cho 4G.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

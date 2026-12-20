@@ -54,6 +54,28 @@ interface RadioStationDao {
         sourceNote: String,
     )
 
+    @Query(
+        """
+        UPDATE radio_stations
+        SET streamUrl = :streamUrl,
+            fallbackStreamUrl = :fallbackStreamUrl,
+            streamFormat = :streamFormat,
+            syncStatus = :syncStatus,
+            lastSyncedAt = :lastSyncedAt,
+            sourceNote = :sourceNote
+        WHERE id = :id
+        """
+    )
+    suspend fun updateManualStreams(
+        id: String,
+        streamUrl: String,
+        fallbackStreamUrl: String,
+        streamFormat: String,
+        syncStatus: SyncStatus,
+        lastSyncedAt: Long,
+        sourceNote: String,
+    )
+
     @Query("DELETE FROM radio_stations WHERE id = :id")
     suspend fun deleteStationById(id: String)
 

@@ -325,6 +325,9 @@ fun RadioHomeScreen(
             isSyncing = uiState.isSyncing,
             onDismiss = { sourceSheetStationId = null },
             onRefreshStation = { viewModel.syncSingleStation(sourceSheetStation.id) },
+            onSaveManualStream = { streamUrl, fallbackUrl ->
+                viewModel.updateStationManualStream(sourceSheetStation.id, streamUrl, fallbackUrl)
+            },
             onDeleteStation = {
                 stationPendingDeletion = sourceSheetStation
                 sourceSheetStationId = null

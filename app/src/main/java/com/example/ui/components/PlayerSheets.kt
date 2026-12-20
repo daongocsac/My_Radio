@@ -24,6 +24,7 @@ import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Close
@@ -471,10 +472,17 @@ fun StationSourceSheet(
     isSyncing: Boolean,
     onDismiss: () -> Unit,
     onRefreshStation: () -> Unit,
+    onSaveManualStream: (streamUrl: String, fallbackUrl: String) -> Unit,
     onDeleteStation: () -> Unit,
 ) {
     val uriHandler = LocalUriHandler.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var isEditingManual by remember(station.id) { mutableStateOf(false) }
+    var manualPrimaryUrl by remember(station.id, station.streamUrl) { mutableStateOf(station.streamUrl) }
+    var manualFallbackUrl by remember(station.id, station.fallbackStreamUrl) {
+        mutableStateOf(station.fallbackStreamUrl)
+    }
+    var validationError by remember(station.id) { mutableStateOf<String?>(null) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -483,6 +491,7 @@ fun StationSourceSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 24.dp),
@@ -525,6 +534,113 @@ fun StationSourceSheet(
             )
 
             Spacer(modifier = Modifier.height(4.dp))
+
+            if (isEditingManual) {
+                Surface(
+                    shape = MaterialTheme.shapes.medium,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.source_edit_manual),
+                            style = MaterialTheme.typography.titleSmall,
+                        )
+                        Text(
+                            text = "Dán link luồng trực tiếp (.m3u8, .aac, revma.com…). Link cũ sẽ tự giữ làm dự phòng nếu bạn để trống ô dự phòng.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        OutlinedTextField(
+                            value = manualPrimaryUrl,
+                            onValueChange = {
+                                manualPrimaryUrl = it
+                                validationError = null
+                            },
+                            label = { Text("Link luồng phát chính") },
+                            placeholder = { Text("https://.../playlist.m3u8") },
+                            singleLine = true,
+                            isError = validationError != null,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("manual_stream_primary_input"),
+                        )
+                        OutlinedTextField(
+                            value = manualFallbackUrl,
+                            onValueChange = { manualFallbackUrl = it },
+                            label = { Text("Link dự phòng (tùy chọn)") },
+                            placeholder = { Text("https://...") },
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("manual_stream_fallback_input"),
+                        )
+                        validationError?.let { error ->
+                            Text(
+                                text = error,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                        ) {
+                            TextButton(
+                                onClick = {
+                                    manualPrimaryUrl = station.streamUrl
+                                    manualFallbackUrl = station.fallbackStreamUrl
+                                    validationError = null
+                                    isEditingManual = false
+                                },
+                            ) {
+                                Text("Hủy")
+                            }
+                            Button(
+                                onClick = {
+                                    val primary = manualPrimaryUrl.trim()
+                                    if (!primary.startsWith("http://", ignoreCase = true) &&
+                                        !primary.startsWith("https://", ignoreCase = true)
+                                    ) {
+                                        validationError = "Link phải bắt đầu bằng http:// hoặc https://"
+                                        return@Button
+                                    }
+                                    onSaveManualStream(primary, manualFallbackUrl.trim())
+                                    isEditingManual = false
+                                },
+                                modifier = Modifier.testTag("save_manual_stream_button"),
+                            ) {
+                                Text(stringResource(R.string.source_save_manual))
+                            }
+                        }
+                    }
+                }
+            } else {
+                FilledTonalButton(
+                    onClick = {
+                        manualPrimaryUrl = station.streamUrl
+                        manualFallbackUrl = station.fallbackStreamUrl
+                        validationError = null
+                        isEditingManual = true
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("edit_manual_stream_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Edit,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(text = stringResource(R.string.source_edit_manual))
+                }
+            }
 
             Button(
                 onClick = onRefreshStation,
