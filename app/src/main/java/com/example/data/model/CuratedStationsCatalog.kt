@@ -2,7 +2,7 @@ package com.example.data.model
 
 object CuratedStationsCatalog {
 
-    const val CATALOG_VERSION = 7
+    const val CATALOG_VERSION = 8
 
     val deprecatedStationIds: Set<String> = setOf(
         "cri_nhzs",

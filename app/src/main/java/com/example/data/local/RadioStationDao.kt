@@ -76,6 +76,9 @@ interface RadioStationDao {
         sourceNote: String,
     )
 
+    @Query("DELETE FROM radio_stations WHERE isCustom = 0 AND id NOT IN (:validIds)")
+    suspend fun deleteRemovedBuiltInStations(validIds: List<String>)
+
     @Query("DELETE FROM radio_stations WHERE id = :id")
     suspend fun deleteStationById(id: String)
 

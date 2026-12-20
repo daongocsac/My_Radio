@@ -24,20 +24,22 @@ class RadioRepository(
     suspend fun ensureSeeded(): Boolean {
         val count = dao.getCount()
         val storedVersion = preferences.catalogVersion.first()
+        val catalog = CuratedStationsCatalog.initialStations()
+        val validCatalogIds = catalog.map { it.id }
+
         if (storedVersion == 0 && count == 0) {
-            dao.insertAll(CuratedStationsCatalog.initialStations())
+            dao.insertAll(catalog)
             preferences.setCatalogVersion(CuratedStationsCatalog.CATALOG_VERSION)
             return true
-        } else if (storedVersion < CuratedStationsCatalog.CATALOG_VERSION) {
-            val currentStations = dao.getAllStationsOnce()
-            CuratedStationsCatalog.deprecatedStationIds.forEach { removedId ->
-                dao.deleteStationById(removedId)
-            }
-            currentStations
-                .filter { !it.isCustom && it.broadcaster.equals("VOA", ignoreCase = true) }
-                .forEach { dao.deleteStationById(it.id) }
+        }
+
+        // Always prune orphaned built-in stations (e.g. restored from old backup or prior catalog)
+        // while never touching user-added custom stations (isCustom = 1).
+        dao.deleteRemovedBuiltInStations(validCatalogIds)
+
+        if (storedVersion < CuratedStationsCatalog.CATALOG_VERSION) {
             val existingById = dao.getAllStationsOnce().associateBy { it.id }
-            val updatedBuiltIns = CuratedStationsCatalog.initialStations().mapNotNull { fresh ->
+            val updatedBuiltIns = catalog.mapNotNull { fresh ->
                 val existing = existingById[fresh.id]
                 when {
                     existing != null && existing.sourceNote.startsWith(MANUAL_SOURCE_NOTE_PREFIX) ->
@@ -208,7 +210,9 @@ class RadioRepository(
     }
 
     suspend fun restoreDefaultStations() {
-        dao.insertAll(CuratedStationsCatalog.initialStations())
+        val catalog = CuratedStationsCatalog.initialStations()
+        dao.deleteRemovedBuiltInStations(catalog.map { it.id })
+        dao.insertAll(catalog)
         preferences.setCatalogVersion(CuratedStationsCatalog.CATALOG_VERSION)
     }
 
